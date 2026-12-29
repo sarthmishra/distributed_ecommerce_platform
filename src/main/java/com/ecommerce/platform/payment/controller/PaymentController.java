@@ -5,8 +5,6 @@ import com.ecommerce.platform.common.exception.ResourceNotFoundException;
 import com.ecommerce.platform.payment.dto.TransferRequest;
 import com.ecommerce.platform.payment.model.Account;
 import com.ecommerce.platform.payment.model.AccountType;
-import com.ecommerce.platform.payment.model.IdempotentRecord;
-import com.ecommerce.platform.payment.model.JournalEntry;
 import com.ecommerce.platform.payment.repository.AccountRepository;
 import com.ecommerce.platform.payment.service.IdempotencyService;
 import com.ecommerce.platform.payment.service.LedgerService;
@@ -24,8 +22,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
-import java.util.Optional;
-import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/payments")
@@ -98,30 +94,17 @@ public class PaymentController {
     public ResponseEntity<ApiResponse<String>> transfer(
             @Parameter(description = "Optional unique client-provided key for idempotency protection", example = "IDEM-KEY-9999") @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody TransferRequest request) {
+        IdempotencyService.TransferExecution execution =
+                idempotencyService.executeTransfer(idempotencyKey, request);
 
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            Optional<IdempotentRecord> existingRecord = idempotencyService.getRecord(idempotencyKey);
-            if (existingRecord.isPresent()) {
-                return ResponseEntity.status(existingRecord.get().getResponseCode())
-                        .body(ApiResponse.success("Idempotent response (cached)", existingRecord.get().getResponseBody()));
-            }
+        if (execution.replayed()) {
+            return ResponseEntity.status(execution.responseCode())
+                    .body(ApiResponse.success("Idempotent response (cached)", execution.responseBody()));
         }
 
-        String transactionId = "TXN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        JournalEntry journalEntry = ledgerService.recordTransfer(
-                transactionId,
-                request.fromAccountNumber(),
-                request.toAccountNumber(),
-                request.amount(),
-                request.description()
-        );
-
-        String successMessage = "Transfer successful with transaction ID: " + journalEntry.getTransactionId();
-
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            idempotencyService.saveRecord(idempotencyKey, request.toString(), 200, journalEntry.getTransactionId());
-        }
-
-        return ResponseEntity.ok(ApiResponse.success(successMessage, journalEntry.getTransactionId()));
+        return ResponseEntity.ok(ApiResponse.success(
+                "Transfer successful with transaction ID: " + execution.responseBody(),
+                execution.responseBody()
+        ));
     }
 }

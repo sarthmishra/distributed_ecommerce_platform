@@ -2,7 +2,6 @@ package com.ecommerce.platform.saga.service;
 
 import com.ecommerce.platform.event.config.KafkaTopicConfig;
 import com.ecommerce.platform.event.dto.*;
-import com.ecommerce.platform.event.publisher.EventPublisher;
 import com.ecommerce.platform.inventory.service.InventoryService;
 import com.ecommerce.platform.order.dto.OrderResponse;
 import com.ecommerce.platform.order.model.OrderStatus;
@@ -11,6 +10,9 @@ import com.ecommerce.platform.payment.model.Account;
 import com.ecommerce.platform.payment.model.AccountType;
 import com.ecommerce.platform.payment.repository.AccountRepository;
 import com.ecommerce.platform.payment.service.LedgerService;
+import com.ecommerce.platform.outbox.service.OutboxPublisherService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -34,7 +36,8 @@ public class SagaOrchestrator {
     private final InventoryService inventoryService;
     private final LedgerService ledgerService;
     private final AccountRepository accountRepository;
-    private final EventPublisher eventPublisher;
+    private final OutboxPublisherService outboxPublisherService;
+    private final ObjectMapper objectMapper;
 
     private final Counter ordersCompletedCounter;
     private final Counter ordersFailedCounter;
@@ -46,13 +49,15 @@ public class SagaOrchestrator {
                             InventoryService inventoryService,
                             LedgerService ledgerService,
                             AccountRepository accountRepository,
-                            EventPublisher eventPublisher,
+                            OutboxPublisherService outboxPublisherService,
+                            ObjectMapper objectMapper,
                             MeterRegistry meterRegistry) {
         this.orderService = orderService;
         this.inventoryService = inventoryService;
         this.ledgerService = ledgerService;
         this.accountRepository = accountRepository;
-        this.eventPublisher = eventPublisher;
+        this.outboxPublisherService = outboxPublisherService;
+        this.objectMapper = objectMapper;
 
         this.ordersCompletedCounter = Counter.builder("orders.completed")
                 .description("Total number of orders successfully completed")
@@ -115,7 +120,7 @@ public class SagaOrchestrator {
                 PaymentCompletedEvent paymentEvent = new PaymentCompletedEvent(
                         txnId, event.orderNumber(), event.customerEmail(), event.totalAmount()
                 );
-                eventPublisher.publishEvent(KafkaTopicConfig.TOPIC_PAYMENTS_COMPLETED, event.orderNumber(), paymentEvent, correlationId);
+                saveSagaOutbox("PAYMENT", "PAYMENT_COMPLETED", event.orderNumber(), paymentEvent, correlationId);
 
             } catch (Exception ex) {
                 paymentFailedCounter.increment();
@@ -125,7 +130,7 @@ public class SagaOrchestrator {
                 orderService.updateOrderStatus(event.orderNumber(), OrderStatus.PAYMENT_FAILED);
 
                 PaymentFailedEvent failedEvent = new PaymentFailedEvent(event.orderNumber(), event.customerEmail(), ex.getMessage());
-                eventPublisher.publishEvent(KafkaTopicConfig.TOPIC_PAYMENTS_FAILED, event.orderNumber(), failedEvent, correlationId);
+                saveSagaOutbox("PAYMENT", "PAYMENT_FAILED", event.orderNumber(), failedEvent, correlationId);
             }
         } finally {
             clearMdc();
@@ -158,7 +163,7 @@ public class SagaOrchestrator {
                 ordersCompletedCounter.increment();
 
                 InventoryReservedEvent reservedEvent = new InventoryReservedEvent(event.orderNumber(), order.productSku(), order.quantity());
-                eventPublisher.publishEvent(KafkaTopicConfig.TOPIC_INVENTORY_RESERVED, event.orderNumber(), reservedEvent, correlationId);
+                saveSagaOutbox("INVENTORY", "INVENTORY_RESERVED", event.orderNumber(), reservedEvent, correlationId);
 
                 log.info("[Saga SUCCESS] Order {} completed end-to-end!", event.orderNumber());
 
@@ -167,7 +172,7 @@ public class SagaOrchestrator {
                 log.error("[Saga Failure] Stock reservation failed for Order {}. Triggering Compensating Refund Transaction!", event.orderNumber());
 
                 InventoryFailedEvent failedEvent = new InventoryFailedEvent(event.orderNumber(), order.productSku(), ex.getMessage());
-                eventPublisher.publishEvent(KafkaTopicConfig.TOPIC_INVENTORY_FAILED, event.orderNumber(), failedEvent, correlationId);
+                saveSagaOutbox("INVENTORY", "INVENTORY_FAILED", event.orderNumber(), failedEvent, correlationId);
             }
         } finally {
             clearMdc();
@@ -229,6 +234,25 @@ public class SagaOrchestrator {
         }
         if (StringUtils.hasText(sagaStep)) {
             MDC.put("sagaStep", sagaStep);
+        }
+    }
+
+    private void saveSagaOutbox(String aggregateType,
+                                String eventType,
+                                String orderNumber,
+                                Object event,
+                                String correlationId) {
+        try {
+            String payload = objectMapper.writeValueAsString(event);
+            outboxPublisherService.saveToOutbox(
+                    aggregateType,
+                    orderNumber,
+                    eventType,
+                    payload,
+                    correlationId
+            );
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize saga event " + eventType, ex);
         }
     }
 

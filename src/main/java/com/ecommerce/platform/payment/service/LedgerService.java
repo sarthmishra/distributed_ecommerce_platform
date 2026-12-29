@@ -1,6 +1,7 @@
 package com.ecommerce.platform.payment.service;
 
 import com.ecommerce.platform.common.exception.ResourceNotFoundException;
+import com.ecommerce.platform.common.exception.InsufficientFundsException;
 import com.ecommerce.platform.payment.model.*;
 import com.ecommerce.platform.payment.repository.AccountRepository;
 import com.ecommerce.platform.payment.repository.JournalEntryRepository;
@@ -51,7 +52,7 @@ public class LedgerService {
         return totalCredits.subtract(totalDebits);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = InsufficientFundsException.class)
     public JournalEntry recordTransfer(String transactionId, String fromAccountNumber, String toAccountNumber, BigDecimal amount, String description) {
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Transfer amount must be strictly positive");
@@ -67,7 +68,7 @@ public class LedgerService {
         if (fromAccount.getAccountType() == AccountType.CUSTOMER_WALLET) {
             BigDecimal currentBalance = calculateAccountBalance(fromAccount);
             if (currentBalance.compareTo(amount) < 0) {
-                throw new IllegalStateException("Insufficient funds in wallet " + fromAccountNumber + ". Current: " + currentBalance + ", Requested: " + amount);
+                throw new InsufficientFundsException("Insufficient funds in wallet " + fromAccountNumber + ". Current: " + currentBalance + ", Requested: " + amount);
             }
         }
 
