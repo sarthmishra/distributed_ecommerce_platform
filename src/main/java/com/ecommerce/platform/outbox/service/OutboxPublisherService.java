@@ -100,7 +100,7 @@ public class OutboxPublisherService {
         log.info("Found {} unprocessed outbox events to publish to Kafka", pendingEvents.size());
 
         for (OutboxEvent event : pendingEvents) {
-            String topic = resolveTopicForAggregate(event.getAggregateType());
+            String topic = resolveTopicForEvent(event.getEventType());
             String correlationId = event.getCorrelationId();
 
             if (correlationId != null) {
@@ -142,12 +142,14 @@ public class OutboxPublisherService {
         }
     }
 
-    private String resolveTopicForAggregate(String aggregateType) {
-        return switch (aggregateType.toUpperCase()) {
-            case "ORDER" -> KafkaTopicConfig.TOPIC_ORDERS_CREATED;
-            case "PAYMENT" -> KafkaTopicConfig.TOPIC_PAYMENTS_COMPLETED;
-            case "INVENTORY" -> KafkaTopicConfig.TOPIC_INVENTORY_RESERVED;
-            default -> KafkaTopicConfig.TOPIC_ORDERS_CREATED;
+    private String resolveTopicForEvent(String eventType) {
+        return switch (eventType) {
+            case "ORDER_CREATED" -> KafkaTopicConfig.TOPIC_ORDERS_CREATED;
+            case "PAYMENT_COMPLETED" -> KafkaTopicConfig.TOPIC_PAYMENTS_COMPLETED;
+            case "PAYMENT_FAILED" -> KafkaTopicConfig.TOPIC_PAYMENTS_FAILED;
+            case "INVENTORY_RESERVED" -> KafkaTopicConfig.TOPIC_INVENTORY_RESERVED;
+            case "INVENTORY_FAILED" -> KafkaTopicConfig.TOPIC_INVENTORY_FAILED;
+            default -> throw new IllegalArgumentException("Unknown outbox event type: " + eventType);
         };
     }
 }

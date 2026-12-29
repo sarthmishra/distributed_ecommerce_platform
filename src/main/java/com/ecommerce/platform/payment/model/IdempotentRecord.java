@@ -45,4 +45,6 @@ public class IdempotentRecord {
     public Integer getResponseCode() { return responseCode; }
     public String getResponseBody() { return responseBody; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setResponseCode(Integer responseCode) { this.responseCode = responseCode; }
+    public void setResponseBody(String responseBody) { this.responseBody = responseBody; }
 }
