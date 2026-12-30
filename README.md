@@ -26,8 +26,8 @@ This project implements a backend solution within a modular monolith structure u
 - **RESTful Endpoints**: Clean API contracts for product creation, order placement, and ledger account management.
 - **Spring Data JPA & Hibernate**: Entity lifecycle management and customized dialect handling.
 - **Dual Database Strategy**:
-  - **PostgreSQL**: Production-grade relational database for persistent development and integration verification.
-  - **H2 (In-Memory)**: Fast execution environment for unit and component-level testing.
+   - **PostgreSQL**: Production-grade relational database for persistent development and integration verification.
+   - **H2 (In-Memory)**: Fast execution environment for unit and component-level testing.
 - **Transactional Outbox Pattern**: Atomic persistence of domain state (`Order`) and events (`OutboxEvent`) in a single database transaction, published to Kafka via a scheduled poller (`OutboxPublisherService`).
 - **Apache Kafka Messaging**: Asynchronous event-driven communication decoupling the order creation, payment, and inventory domains.
 - **Saga Orchestrator**: State-machine orchestration managing the order lifecycle across `PENDING`, `PAYMENT_COMPLETED`, `PAYMENT_FAILED`, `COMPLETED`, and `CANCELLED`.
@@ -36,7 +36,7 @@ This project implements a backend solution within a modular monolith structure u
 - **Double-Entry Financial Ledger**: Immutable journal and ledger entries enforcing zero-sum financial integrity (`Debits == Credits`).
 - **State-Based & Key-Based Idempotency**: Order status checks prevent redundant Saga transitions, while `IdempotencyService` caches API response payloads against idempotency keys.
 - **Kafka Consumer Error Handling**: Spring Kafka `DefaultErrorHandler` configured with fixed backoff retries (3 total attempts) and `DeadLetterPublishingRecoverer` routing failed messages to `orders.dlt` with error headers.
-- **Comprehensive Test Suite**: 18 automated tests spanning unit tests, Spring context integration tests, embedded Kafka message flow tests, retry/DLT tests, real REST end-to-end flow, and live PostgreSQL persistence tests.
+- **Comprehensive Test Suite**: 45 automated tests spanning unit tests, Spring context integration tests, embedded Kafka message flow tests, retry/DLT tests, real REST end-to-end flow, and live PostgreSQL persistence tests.
 
 ---
 
@@ -200,14 +200,7 @@ To handle transient and permanent consumer errors:
 * **Default Profile (H2 In-Memory)**: Configured in `src/main/resources/application.yml`. Runs in-memory with `H2Dialect` for rapid development and isolated automated unit/integration test runs.
 * **PostgreSQL Profile (`postgres`)**: Configured in `src/main/resources/application-postgres.yml`. Connects to PostgreSQL using `PostgreSQLDialect` with `hibernate.ddl-auto: update`.
 
-To activate the PostgreSQL profile:
-```bash
-mvn spring-boot:run -Dspring-boot.run.profiles=postgres
-```
-Or via environment variable:
-```bash
-export SPRING_PROFILES_ACTIVE=postgres
-```
+Docker Compose activates the `postgres` profile for you. See [Running the Project](#10-running-the-project).
 
 ---
 
@@ -273,106 +266,96 @@ export SPRING_PROFILES_ACTIVE=postgres
   (CANCELLED) ──► Customer balance fully restored
 ```
 
+### Payment Failure Path (Insufficient Funds)
+
+```text
+[POST /api/v1/orders]
+       │
+       ▼
+   (PENDING)
+       │
+       ▼ [orders.created]
+   Saga Step 1: Wallet balance is too low
+       │
+       ▼
+(PAYMENT_FAILED) ──► OutboxEvent ──► [payments.failed]
+```
+
+No money moves and no stock is reserved. `LedgerService.recordTransfer` uses `noRollbackFor = InsufficientFundsException.class`, so the failed status and its outbox event can still be committed.
+
 ---
 
 ## 9. Automated Testing Suite
 
-The repository contains **18 automated tests** covering all layers of the architecture:
+The repository has **45 automated tests**. All passed in a local `mvn clean verify` run with PostgreSQL 16 in Docker (December 2026).
 
-```text
--------------------------------------------------------
- T E S T S
--------------------------------------------------------
-Running com.ecommerce.platform.inventory.InventoryServiceTest
-Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
-
-Running com.ecommerce.platform.order.OrderServiceTest
-Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
-
-Running com.ecommerce.platform.payment.LedgerServiceTest
-Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
-
-Running com.ecommerce.platform.event.KafkaEventDrivenIntegrationTest
-Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
-
-Running com.ecommerce.platform.saga.SagaOrchestrationIntegrationTest
-Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
-
-Running com.ecommerce.platform.e2e.OrderCreationEndToEndTest
-Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
-
-Running com.ecommerce.platform.event.KafkaRetryAndDltIntegrationTest
-Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
-
-Running com.ecommerce.platform.postgres.PostgresIntegrationTest
-Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
-
-Results:
-Tests run: 18, Failures: 0, Errors: 0, Skipped: 0
-```
-
-### Test Categories
-
-1. **Unit & Domain Tests**:
-   - `InventoryServiceTest`: Product creation, duplicate SKU rejection, and stock reservation boundaries.
-   - `OrderServiceTest`: Order entity creation, calculation, and outbox event staging.
-   - `LedgerServiceTest`: Double-entry accounting integrity, debit/credit journal creation, and balance calculations.
-2. **Kafka Messaging & Reliability Integration Tests**:
-   - `KafkaEventDrivenIntegrationTest`: Verifies outbox event publishing and Kafka topic transmission.
-   - `KafkaRetryAndDltIntegrationTest`: Verifies consumer retry backoff behavior and routing to `orders.dlt` on permanent errors.
-3. **Saga Orchestration Integration Tests**:
-   - `SagaOrchestrationIntegrationTest`: Exercises multi-step happy-path completion and compensating refund flows using an embedded Kafka broker.
-4. **End-to-End REST Test**:
-   - `OrderCreationEndToEndTest`: Issues a real HTTP POST request to `/api/v1/orders` and asserts that the full pipeline (REST $\to$ Order $\to$ Outbox $\to$ Kafka $\to$ Saga $\to$ Payment $\to$ Inventory) executes to `COMPLETED`.
-5. **PostgreSQL Persistence Tests**:
-   - `PostgresIntegrationTest`: Runs against the live PostgreSQL database to verify native table DDL, atomic outbox persistence, pessimistic row locking (`SELECT FOR UPDATE`), ledger transfers, and idempotency record storage.
+- **Domain:** inventory, order and ledger service behaviour.
+- **Saga:** happy path, compensating refund and insufficient-funds failure.
+- **Messaging:** outbox publishing, Kafka event flow, retries and the Dead Letter Topic.
+- **Security & API:** authentication, production configuration and OpenAPI/Swagger.
+- **Observability:** correlation IDs and metrics.
+- **End to end:** order creation through the REST API.
+- **PostgreSQL:** order and outbox persistence, row locking, ledger transfers and idempotency records.
 
 ---
 
 ## 10. Running the Project
 
 ### Prerequisites
-- Java 21 JDK
-- Maven 3.9+
-- Docker & Docker Compose
+- Docker with Docker Compose v2
+- Java 21+ and Maven 3.9+ (for running tests)
 
-### 1. Start Infrastructure Dependencies
-Start PostgreSQL, Kafka, ZooKeeper, and Redis:
-```bash
-docker compose up -d
+### 1. Configure secrets
+Create a `.env` file in the project root. Never commit it.
+
+```properties
+POSTGRES_PASSWORD=choose-a-strong-password
+JWT_SECRET=replace-with-a-random-secret-of-at-least-32-characters
 ```
 
-Verify the containers are healthy:
+PostgreSQL applies `POSTGRES_PASSWORD` only when it first creates its data volume.
+
+### 2. Start the full stack
+
 ```bash
-docker compose ps
+docker compose up -d --build
 ```
 
-### 2. Run the Test Suite
-Run all automated unit and integration tests:
+The application runs on `http://localhost:8080`. Dependency ports are not published to the host.
+
+To stop it cleanly, keeping your data:
+
 ```bash
-mvn test
+docker compose stop
 ```
 
-Run a specific test class (e.g., PostgreSQL integration test or E2E test):
-```bash
-mvn test -Dtest=PostgresIntegrationTest
-mvn test -Dtest=OrderCreationEndToEndTest
-mvn test -Dtest=KafkaRetryAndDltIntegrationTest
+### 3. Run the tests
+The PostgreSQL tests need a local port. Create `docker-compose.local.yml`:
+
+```yaml
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5433:5432"
 ```
 
-### 3. Run the Application
+Start PostgreSQL:
 
-**Using Default In-Memory H2 Database:**
 ```bash
-mvn spring-boot:run
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d postgres
 ```
 
-**Using PostgreSQL Persistence Profile:**
+Load your secrets (use letters and numbers so the shell reads them correctly):
+
 ```bash
-mvn spring-boot:run -Dspring-boot.run.profiles=postgres
+set -a; source .env; set +a
 ```
 
-The application starts on `http://localhost:8080`.
+Run all tests:
+
+```bash
+env -u JWT_SECRET SPRING_DATASOURCE_PASSWORD="$POSTGRES_PASSWORD" mvn clean verify -DSPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:5433/ecommercedb"
+```
 
 ---
 
@@ -413,72 +396,17 @@ The application starts on `http://localhost:8080`.
 
 ```text
 src/
-├── main/
-│   ├── java/com/ecommerce/platform/
-│   │   ├── DistributedEcommerceApplication.java
-│   │   ├── common/
-│   │   │   ├── dto/ApiResponse.java
-│   │   │   └── exception/GlobalExceptionHandler.java
-│   │   ├── event/
-│   │   │   ├── config/KafkaTopicConfig.java
-│   │   │   ├── config/KafkaErrorConfig.java
-│   │   │   ├── consumer/EventConsumer.java
-│   │   │   ├── dto/OrderCreatedEvent.java
-│   │   │   ├── dto/PaymentCompletedEvent.java
-│   │   │   ├── dto/PaymentFailedEvent.java
-│   │   │   ├── dto/InventoryReservedEvent.java
-│   │   │   ├── dto/InventoryFailedEvent.java
-│   │   │   └── publisher/EventPublisher.java
-│   │   ├── inventory/
-│   │   │   ├── controller/InventoryController.java
-│   │   │   ├── dto/CreateProductRequest.java
-│   │   │   ├── dto/ProductResponse.java
-│   │   │   ├── model/Product.java
-│   │   │   ├── repository/ProductRepository.java
-│   │   │   └── service/InventoryService.java
-│   │   ├── order/
-│   │   │   ├── controller/OrderController.java
-│   │   │   ├── dto/CreateOrderRequest.java
-│   │   │   ├── dto/OrderResponse.java
-│   │   │   ├── model/Order.java
-│   │   │   ├── model/OrderStatus.java
-│   │   │   ├── repository/OrderRepository.java
-│   │   │   └── service/OrderService.java
-│   │   ├── outbox/
-│   │   │   ├── model/OutboxEvent.java
-│   │   │   ├── repository/OutboxEventRepository.java
-│   │   │   └── service/OutboxPublisherService.java
-│   │   ├── payment/
-│   │   │   ├── controller/LedgerController.java
-│   │   │   ├── dto/AccountResponse.java
-│   │   │   ├── dto/TransferRequest.java
-│   │   │   ├── model/Account.java
-│   │   │   ├── model/AccountType.java
-│   │   │   ├── model/EntryType.java
-│   │   │   ├── model/IdempotentRecord.java
-│   │   │   ├── model/JournalEntry.java
-│   │   │   ├── model/LedgerEntry.java
-│   │   │   ├── repository/AccountRepository.java
-│   │   │   ├── repository/IdempotencyRepository.java
-│   │   │   ├── repository/JournalEntryRepository.java
-│   │   │   ├── repository/LedgerEntryRepository.java
-│   │   │   ├── service/IdempotencyService.java
-│   │   │   └── service/LedgerService.java
-│   │   └── saga/
-│   │       └── service/SagaOrchestrator.java
-│   └── resources/
-│       ├── application.yml
-│       └── application-postgres.yml
-└── test/
-    └── java/com/ecommerce/platform/
-        ├── e2e/OrderCreationEndToEndTest.java
-        ├── event/KafkaEventDrivenIntegrationTest.java
-        ├── event/KafkaRetryAndDltIntegrationTest.java
-        ├── inventory/InventoryServiceTest.java
-        ├── order/OrderServiceTest.java
-        ├── payment/LedgerServiceTest.java
-        ├── postgres/PostgresIntegrationTest.java
-        └── saga/SagaOrchestrationIntegrationTest.java
+├── main/java/com/ecommerce/platform/
+│   ├── common/      Shared DTOs, exceptions and utilities
+│   ├── event/       Kafka configuration, events and consumers
+│   ├── inventory/   Products and stock reservation
+│   ├── order/       Order API and lifecycle
+│   ├── outbox/      Transactional outbox publisher
+│   ├── payment/     Ledger, transfers and idempotency
+│   ├── saga/        Saga orchestration
+│   └── security/    JWT authentication and authorization
+├── main/resources/  Application configuration
+└── test/            Unit and integration tests
 ```
 
 ---
@@ -487,69 +415,33 @@ src/
 
 - **Authentication & Authorization**: Spring Security with stateless Bearer JWT token validation, BCrypt password hashing, `ROLE_CUSTOMER` / `ROLE_ADMIN` RBAC, and strict resource ownership checks (`Order`, `Account`).
 - **OpenAPI 3.0 & Swagger UI**: Interactive API documentation generated via Springdoc WebMVC UI with Bearer JWT security scheme.
-  - **Swagger UI**: `http://localhost:8080/swagger-ui/index.html`
-  - **OpenAPI JSON Spec**: `http://localhost:8080/v3/api-docs`
+   - **Swagger UI**: `http://localhost:8080/swagger-ui/index.html`
+   - **OpenAPI JSON Spec**: `http://localhost:8080/v3/api-docs`
 - **Correlation ID Tracing**: Request correlation tracking via `X-Correlation-ID` header, propagated through `MDC` into log statements and persisted into `OutboxEvent` metadata.
 - **Production Metrics**: Micrometer counter and timer instrumentation tracking order creation, outbox publishing, and saga execution metrics exported at `GET /actuator/metrics`.
 
 ---
 
-## 14. Production Deployment & Operations
+## 14. Configuration & Operations
 
-### Prerequisites
-* **Java**: JDK 21+
-* **Build Tool**: Apache Maven 3.9+
-* **Containers**: Docker Desktop / Docker Engine with Docker Compose v2+
+### Environment Variables
 
-### Environment Variables & Configuration
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `POSTGRES_PASSWORD` | Database password used by Docker Compose | None, required |
+| `JWT_SECRET` | Secret for signing JWT tokens | None, required |
+| `POSTGRES_USER` | Database user used by Docker Compose | `postgres` |
+| `KAFKA_BOOTSTRAP_SERVERS` | Kafka broker address | `localhost:9092` (Compose sets `kafka:29092`) |
+| `JWT_EXPIRATION_MS` | Token lifetime in milliseconds | `86400000` |
 
-| Variable | Description | Local Default | Production Example |
-| :--- | :--- | :--- | :--- |
-| `KAFKA_BOOTSTRAP_SERVERS` | Kafka broker bootstrap list | `localhost:9092` | `kafka:29092` |
-| `JWT_SECRET` | HMAC-SHA256 256-bit secret key | Default 64-hex dev key | `${SECURE_ENV_JWT_SECRET}` |
-| `JWT_EXPIRATION_MS` | JWT token lifetime (ms) | `86400000` (24 hours) | `3600000` (1 hour) |
-| `SPRING_DATASOURCE_URL` | PostgreSQL connection URL | `jdbc:postgresql://127.0.0.1:5432/postgres` | `jdbc:postgresql://postgres:5432/ecommercedb` |
-| `SPRING_DATASOURCE_USERNAME` | Database user | `postgres` | `${DB_USER}` |
-| `SPRING_DATASOURCE_PASSWORD` | Database password | `postgres` | `${DB_PASSWORD}` |
-| `SPRING_JPA_SHOW_SQL` | Toggle Hibernate SQL query logging | `false` | `false` |
+### Health & API Documentation
+- Health: `GET http://localhost:8080/actuator/health`
+- Metrics: `GET http://localhost:8080/actuator/metrics` (requires `ROLE_ADMIN`)
+- Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 
-### Running the Stack with Docker Compose
-
-To build the Spring Boot application container and launch the complete multi-service stack:
-```bash
-docker compose up --build -d
-```
-
-#### Services Started
-* **`app`**: Spring Boot API container (`http://localhost:8080`)
-* **`postgres`**: PostgreSQL 16 database (`localhost:5432`)
-* **`kafka`**: Apache Kafka broker (`localhost:9092` / `kafka:29092`)
-* **`zookeeper`**: Apache Zookeeper service (`localhost:2181`)
-* **`redis`**: Redis 7 cache (`localhost:6379`)
-
-### Operations & Health Probes
-
-* **Health Endpoint**: `GET http://localhost:8080/actuator/health` (Returns `{"status":"UP"}`)
-* **Metrics Endpoint**: `GET http://localhost:8080/actuator/metrics` (Requires `ROLE_ADMIN` authentication)
-* **Swagger UI**: `GET http://localhost:8080/swagger-ui/index.html`
-
-### Executing Automated Tests
-
-To run the complete automated test suite (42 unit, integration, embedded Kafka, PostgreSQL, security, and OpenAPI tests):
-```bash
-mvn clean test
-```
-
----
-
-## 15. Development Checkpoints
-
-1. `1a8d7ed` — *Fix saga payment and compensation flow*
-2. `70676fc` — *Add Kafka retry and DLT handling*
-3. `5904df6` — *Configure PostgreSQL persistence environment and integration tests*
-4. `912540b` — *Update project README documentation*
-5. `c561827` — *Add observability and correlation ID tracing*
-6. `08ff3cf` — *Add Spring Security JWT authentication and authorization*
+### Troubleshooting
+- **Password authentication failed:** the existing database volume may hold an older password. Changing `.env` does not update it.
+- **Kafka exits with `NodeExists`:** ZooKeeper still holds the previous broker registration. Wait a short while, then run `docker compose up -d` again. Stopping with `docker compose stop` helps avoid this.
 
 ---
 
