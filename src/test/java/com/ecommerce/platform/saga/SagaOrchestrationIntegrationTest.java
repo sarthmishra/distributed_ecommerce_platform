@@ -87,7 +87,7 @@ public class SagaOrchestrationIntegrationTest {
         OrderCreatedEvent orderCreatedEvent = new OrderCreatedEvent(
                 order.orderNumber(), order.customerEmail(), order.productSku(), order.quantity(), order.totalAmount()
         );
-        sagaOrchestrator.handleOrderCreated(orderCreatedEvent);
+        sagaOrchestrator.handleOrderCreated(orderCreatedEvent, null);
 
         // Await until background saga processes order flow to COMPLETED
         await().atMost(Duration.ofSeconds(5))
@@ -112,7 +112,7 @@ public class SagaOrchestrationIntegrationTest {
         OrderCreatedEvent orderCreatedEvent = new OrderCreatedEvent(
                 order.orderNumber(), order.customerEmail(), order.productSku(), order.quantity(), order.totalAmount()
         );
-        sagaOrchestrator.handleOrderCreated(orderCreatedEvent);
+        sagaOrchestrator.handleOrderCreated(orderCreatedEvent, null);
 
         // Verify payment completed (₹10,000.00 debited from customer)
         OrderResponse orderAfterPayment = orderService.getOrderByNumber(order.orderNumber());
@@ -122,11 +122,11 @@ public class SagaOrchestrationIntegrationTest {
         PaymentCompletedEvent paymentCompletedEvent = new PaymentCompletedEvent(
                 "TXN-TEST-SAGA-FAIL-" + System.currentTimeMillis(), order.orderNumber(), order.customerEmail(), order.totalAmount()
         );
-        sagaOrchestrator.handlePaymentCompleted(paymentCompletedEvent);
+        sagaOrchestrator.handlePaymentCompleted(paymentCompletedEvent, null);
 
         // Trigger Saga Compensating Refund Step
         sagaOrchestrator.handleInventoryFailedCompensateRefund(
-                new InventoryFailedEvent(order.orderNumber(), order.productSku(), "Insufficient stock")
+                new InventoryFailedEvent(order.orderNumber(), order.productSku(), "Insufficient stock"), null
         );
 
         // Verify Order is CANCELLED and Compensating Refund restored customer balance
