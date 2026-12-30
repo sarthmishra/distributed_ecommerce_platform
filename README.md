@@ -354,7 +354,7 @@ set -a; source .env; set +a
 Run all tests:
 
 ```bash
-env -u JWT_SECRET SPRING_DATASOURCE_PASSWORD="$POSTGRES_PASSWORD" mvn clean verify -DSPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:5433/ecommercedb"
+env -u SPRING_DATASOURCE_URL -u SPRING_DATASOURCE_USERNAME -u JWT_SECRET SPRING_DATASOURCE_PASSWORD="$POSTGRES_PASSWORD" mvn clean verify -DSPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:5433/ecommercedb"
 ```
 
 ---
