@@ -433,6 +433,8 @@ src/
 | `POSTGRES_USER` | Database user used by Docker Compose | `postgres` |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka broker address | `localhost:9092` (Compose sets `kafka:29092`) |
 | `JWT_EXPIRATION_MS` | Token lifetime in milliseconds | `86400000` |
+| `ADMIN_EMAIL` | Email of the admin created at startup | None, optional |
+| `ADMIN_PASSWORD` | Password for that admin | None, optional |
 
 ### Health & API Documentation
 - Health: `GET http://localhost:8080/actuator/health`
